@@ -1,13 +1,13 @@
 # IBKR Hub — Master Plan
 
-> Last updated: 2026-03-31
+> Last updated: 2026-04-01
 > Status: Parallax in active development. MoonMarket rewrite and Hub pending.
 
 ---
 
 ## What We're Building
 
-Two focused trading tools — **Parallax** (technical analysis) and **MoonMarket** (portfolio & account management) — unified under a single desktop launcher called the **IBKR Hub**. The Hub handles IBKR authentication once and lets you open either app. A **Trading Journal** module will be added as a third pillar after both core apps are complete.
+Two focused trading tools — **Parallax** (technical analysis) and **MoonMarket** (portfolio & account management) — unified under a single desktop launcher called the **IBKR Hub**. The Hub handles IBKR authentication once and lets you open either app. **Inflect** (trading journal) is the third module, built last.
 
 ```
 IBKR Hub  (Tauri v2 — single binary)
@@ -16,7 +16,7 @@ IBKR Hub  (Tauri v2 — single binary)
 │
 ├── Parallax     →  technical analysis, charts, screener, watchlist + triggers
 ├── MoonMarket   →  portfolio, positions, orders, transactions
-└── Journal      →  trade log, setup notes, performance review  [Phase 4]
+└── Inflect      →  trade journal, R-multiple tracking, setup stats  [Phase 4]
 ```
 
 One Tauri process. One Python FastAPI sidecar. One IBKR session shared across all modules.
@@ -75,15 +75,29 @@ One Tauri process. One Python FastAPI sidecar. One IBKR session shared across al
 React UI  (Tauri v2 webview)
        ↕  TanStack Query (REST) + WebSocket (live data)
 Python FastAPI sidecar  [localhost:8000]
-   ├── /auth          — IBKR session management (shared)
-   ├── /market        — quotes, candles, search  (shared)
-   ├── /ws            — WebSocket endpoint  (shared)
-   ├── /parallax/...  — screener, indicators, watchlist, triggers, AI
-   └── /moonmarket/...— portfolio, orders, transactions, account
+   ├── /auth           — IBKR session management (shared)
+   ├── /market         — quotes, candles, search  (shared)
+   ├── /ws             — WebSocket endpoint  (shared)
+   ├── /parallax/...   — screener, indicators, watchlist, triggers, AI
+   ├── /moonmarket/... — portfolio, orders, transactions, account
+   └── /inflect/...    — journal entries, setups, reviews, stats  [Phase 4]
        ↕  ibind
 IBKR Client Portal Gateway  [localhost:5000]
-       ↕  SQLite (local)  — watchlists, triggers, journal, settings
+       ↕
+   SQLite (shared)
+   ├── instruments     — conid cache (owned by Parallax, read by all)
+   ├── fills           — persisted trade fills (written by MoonMarket, read by Inflect)
+   ├── watchlists, trigger_rules, trigger_hits, settings  (Parallax)
+   └── journal_entries, setups, reviews, snapshots  (Inflect — Phase 4)
 ```
+
+**conid is the universal instrument key.** Every module uses IBKR's `conid` integer as
+the primary identifier for instruments. The `instruments` table (owned by Parallax) is the
+shared cache. Never link instruments by ticker string across modules.
+
+**Inflect is a reader, not a participant.** Parallax and MoonMarket do not need to know
+Inflect exists. Inflect reads MoonMarket's `fills` table and calls Parallax's `/indicators`
+endpoint. No journal hooks belong in either app.
 
 The frontend is one React app. The Hub launcher is just the initial route (`/`). React Router handles navigation into either module. Both modules share the Zustand auth store and the WebSocket connection.
 
@@ -125,9 +139,10 @@ Both people should test Parallax end-to-end before moving to Phase 1.
 | 1A.6 | Orders router (`routers/orders.py`) | Bro | TODO | `GET /moonmarket/orders/live` — pending/active orders. `POST /moonmarket/orders` — place order. `DELETE /moonmarket/orders/{orderId}` — cancel order. `PATCH /moonmarket/orders/{orderId}` — modify order. |
 | 1A.7 | Transactions router (`routers/transactions.py`) | Bro | TODO | `GET /moonmarket/transactions` — filled trades with date range filter. |
 | 1A.8 | Account router (`routers/account.py`) | Ben | TODO | Port existing account.py. Clean up with typed exceptions and Pydantic models. `GET /moonmarket/account/summary`, `GET /moonmarket/account/performance`. |
-| 1A.9 | Pydantic models for all types | Bro | TODO | Position, Order, Transaction, AccountSummary, AllocationBreakdown, PnLSeries. Strict types — no `Any`. |
-| 1A.10 | mypy configuration + type pass | Ben | TODO | Add `mypy.ini`. Fix all type errors. No bare `except Exception`. |
-| 1A.11 | Ruff configuration + lint pass | Ben | TODO | Add to `pyproject.toml`. Fix all lint errors before moving to Phase 2. |
+| 1A.9 | Persist fills to SQLite (`fills` table) | Ben | TODO | When a fill arrives via WebSocket or is fetched from IBKR transaction history, write it to a local `fills` table: `(id, conid, symbol, account_id, side, quantity, fill_price, fill_time, order_ref, commission)`. This is the **Inflect integration point** — the only thing MoonMarket does specifically to enable the journal. Without it, Inflect must re-fetch from IBKR every time. Deduplicate by `order_ref + fill_time`. |
+| 1A.10 | Pydantic models for all types | Bro | TODO | Position, Order, Transaction, Fill, AccountSummary, AllocationBreakdown, PnLSeries. Strict types — no `Any`. |
+| 1A.11 | mypy configuration + type pass | Ben | TODO | Add `mypy.ini`. Fix all type errors. No bare `except Exception`. |
+| 1A.12 | Ruff configuration + lint pass | Ben | TODO | Add to `pyproject.toml`. Fix all lint errors before moving to Phase 2. |
 
 ### 1B — Frontend Migration
 
@@ -183,45 +198,80 @@ Both people should test Parallax end-to-end before moving to Phase 1.
 
 ---
 
-## Phase 4: Trading Journal
+## Phase 4: Inflect (Trading Journal)
 
 > Built last. Not started until Phase 3 is complete and stable.
+> Working name: **Inflect** — may change before release.
 
 ### What it is
 
-A local log of trade setups, entries, exits, and post-trade reviews. Designed for two experienced traders who want to improve by reviewing patterns in their own decision-making — not a generic note-taking app.
+A local trade journal designed around one principle: **IBKR does the data entry, you do
+the thinking.** Inflect auto-imports fills from MoonMarket's `fills` table so you never
+re-enter trade data manually. You add the narrative — setup type, thesis, stop placement,
+and post-trade review. Over time the stats show you which setups actually have edge.
+
+### How it integrates (no magic, just SQLite reads)
+
+```
+Inflect reads:
+  ├── fills table  (written by MoonMarket's backend on every fill)
+  ├── instruments table  (written by Parallax — conid → symbol/name)
+  └── GET /indicators  (Parallax's existing API — indicator context at entry time)
+
+Inflect writes:
+  ├── journal_entries  (one per trade)
+  ├── setups           (tagged setup types — reusable across entries)
+  ├── reviews          (post-trade review attached to a closed entry)
+  └── snapshots        (chart image paths stored locally)
+```
+
+No circular dependencies. Parallax and MoonMarket do not call Inflect.
 
 ### Core features
 
-- **Trade log**: Each entry links to a specific ticker, direction (long/short), timeframe, setup type (e.g., "fib retracement bounce", "MACD crossover"), and outcome.
-- **Setup notes**: Free-text field for pre-trade thesis. What indicator confluence triggered the entry? Where is the stop and target and why?
-- **Chart snapshot**: Attach a screenshot of the chart at entry time. Stored locally.
-- **Post-trade review**: After the trade closes, fill in what happened vs. what was expected. Annotate the chart.
-- **Stats dashboard**: Win rate by setup type, average R-multiple, best/worst performing setups, streak tracking.
-- **Automatic fill import**: Pull transaction data from MoonMarket to pre-fill closed trade records — you only add the narrative.
+- **Auto-import from fills**: When you open Inflect, new fills since your last session
+  appear as draft entries. One click to promote a draft to a real journal entry.
+- **Entry form**: Setup type tag, planned stop price (used to compute R), thesis (free text),
+  timeframe, indicator context (fetched from Parallax — RSI, MACD, fib level at entry time).
+- **R-multiple tracking**: Enter your planned stop once. Inflect computes R on close
+  automatically using fill prices from the `fills` table. No manual math.
+- **Trade grade**: After reviewing a closed trade, grade it A/B/C/F on *process*, not
+  outcome. A losing trade can be an A if you followed your plan.
+- **Post-trade review**: What happened vs. what you expected. Free text + optional
+  chart annotation.
+- **Chart snapshot**: Capture the chart at entry or exit from Parallax. Stored as a local
+  file, path saved in SQLite.
+- **Stats dashboard**: Win rate by setup type, average R-multiple by setup, grade
+  distribution, streak tracking. Computed from SQLite — no external dependency.
+- **Trade log table**: Full sortable/filterable history by date, ticker, setup, grade,
+  outcome, R-multiple.
 
-### Decisions (preliminary — revisit when we start)
+### Decisions (preliminary — revisit when we start Phase 4)
 
-| Decision | Current thinking |
+| Decision | Choice |
 |---|---|
-| Storage | SQLite (new `journal` table group) — no new dependency |
-| Chart snapshots | Store as file paths in SQLite, images saved to local app data dir |
-| Fill import | `/moonmarket/transactions` API — one-click import to pre-fill a journal entry |
-| Stats | Computed from SQLite — no external analytics dependency |
+| Name | Inflect (working name) |
+| Storage | SQLite — `journal_entries`, `setups`, `reviews`, `snapshots` tables |
+| Fill source | MoonMarket's `fills` SQLite table — no API call needed |
+| Indicator context | Parallax `/indicators` endpoint — call at time of entry creation |
+| Chart snapshots | Tauri file save dialog → local app data dir. Path stored in SQLite. |
+| Stats | Computed queries from SQLite — no analytics library needed |
+| Multi-user | One journal per machine. Both traders run independently. |
 
 ### Task Breakdown (Phase 4)
 
-| # | Task | Owner | Status |
-|---|---|---|---|
-| 4.1 | SQLite schema for journal (`trades`, `setups`, `reviews`, `snapshots`) | Bro | TODO |
-| 4.2 | Journal backend service + router (`/journal/...`) | Ben | TODO |
-| 4.3 | New trade entry form (ticker, direction, setup type, thesis, stop, target) | Bro | TODO |
-| 4.4 | Transaction import from MoonMarket | Ben | TODO |
-| 4.5 | Chart snapshot capture + storage | Bro | TODO |
-| 4.6 | Post-trade review form | Bro | TODO |
-| 4.7 | Trade log table (filterable by date, ticker, setup, outcome) | Bro | TODO |
-| 4.8 | Stats dashboard (win rate, R-multiple, setup breakdown) | Ben | TODO |
-| 4.9 | Add Journal to Hub launcher | Bro | TODO |
+| # | Task | Owner | Status | Notes |
+|---|---|---|---|---|
+| 4.1 | SQLite schema (`journal_entries`, `setups`, `reviews`, `snapshots`) | Bro | TODO | `journal_entries`: id, fill_id (FK to fills), conid, symbol, direction, setup_id, thesis, planned_stop, planned_target, timeframe, entry_time, exit_time, r_multiple, grade, status (open/closed/reviewed). `setups`: id, name, description. `reviews`: id, entry_id, body, reviewed_at. `snapshots`: id, entry_id, file_path, captured_at. |
+| 4.2 | Fill import service — poll `fills` table for new unlinked fills | Ben | TODO | On Inflect load, query fills where no `journal_entries.fill_id` matches. Surface as "pending imports" banner. |
+| 4.3 | Draft → entry promotion flow | Bro | TODO | User clicks a pending fill → form pre-filled with symbol, direction, qty, price, time from the fill. User adds setup tag, stop, thesis. On save, creates `journal_entry` linked to the fill. |
+| 4.4 | Indicator context fetch at entry creation | Ben | TODO | On entry form open, call `GET /indicators` with the fill's conid + timeframe. Display RSI, MACD state, nearest fib level as read-only context. Store snapshot of values in `journal_entries`. |
+| 4.5 | R-multiple auto-computation on close | Ben | TODO | When fill for the closing leg arrives, match it to the open journal entry by conid. Compute R = (exit_price - entry_price) / (entry_price - planned_stop). Write to `journal_entries.r_multiple`. |
+| 4.6 | Post-trade review form + grade picker | Bro | TODO | Opens on a closed entry. Free text review body. A/B/C/F grade selector. Saves to `reviews` table, updates `journal_entries.grade`. |
+| 4.7 | Chart snapshot capture | Bro | TODO | "Capture" button on entry form → Tauri dialog to save current Parallax chart screenshot. Path saved to `snapshots`. |
+| 4.8 | Trade log table (filterable) | Bro | TODO | Columns: date, symbol, direction, setup, timeframe, R, grade, status. Filter by date range, ticker, setup type, grade. Click row → entry detail. |
+| 4.9 | Stats dashboard | Ben | TODO | Win rate by setup type (table + bar chart). Average R by setup. Grade distribution pie. Monthly P&L in R (not dollars). All computed from SQLite. |
+| 4.10 | Add Inflect to Hub launcher | Bro | TODO | Third card on the launcher screen. Show quick stats: trades this week, avg R this month. |
 
 ---
 
@@ -230,7 +280,7 @@ A local log of trade setups, entries, exits, and post-trade reviews. Designed fo
 | # | Question | Who decides | Notes |
 |---|---|---|---|
 | OQ-1 | Where does the Hub repo live? New repo vs. merge into Parallax repo? | Both | Recommended: monorepo with `apps/parallax`, `apps/moonmarket`, `apps/hub`, `packages/shared`. But also fine to keep separate repos and consolidate at the Tauri level. Decide before Phase 2 starts. |
-| OQ-2 | Does MoonMarket keep order entry in v1 of the rewrite? | Both | Order placement is risky. Could limit to read-only (positions, orders, transactions) first and add order entry in a follow-up. |
+| ~~OQ-2~~ | ~~Does MoonMarket keep order entry in v1?~~ | **CLOSED** | Order entry is **in scope for v1**. Develop and test exclusively on paper account before any live account use. Full order form (place / modify / cancel) is included in tasks 1A.6 and 1B.8. |
 | OQ-3 | Framer Motion — keep or drop? | Bro | Used for some animations in MoonMarket. Not in Parallax. Keep only if used intentionally — don't carry it over as dead weight. |
 | OQ-4 | D3 in MoonMarket — which charts still need it? | Ben | Allocation donut and NAV performance chart. Check if Lightweight Charts v5 can handle NAV chart before committing to D3. |
 | OQ-5 | Should the Journal support multiple users? | Both | Currently designed for one user per machine. If both traders want separate journals, they just run the app on their own machines — no multi-user needed. |
