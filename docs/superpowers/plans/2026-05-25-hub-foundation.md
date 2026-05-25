@@ -12,7 +12,7 @@
 
 ## Conventions for this plan
 
-- **Repo:** all paths are relative to the promoted hub repo root, which **is the current Parallax repo** (`/Users/benarojasmac/Desktop/Projects/Parallax`). After Task 1 it is renamed to `ibkr-hub`.
+- **Repo:** all paths are relative to the promoted hub repo root, which **is the current Parallax repo** (`/Users/benarojasmac/Desktop/Projects/Parallax`). After Task 1 it is renamed to `orbit`.
 - **Branch/commit policy** (Parallax git policy): branch from `dev`, one `feature/*` branch, commits `type: description`, squash-merge to `dev` via PR. This plan uses a single branch `feature/hub-foundation`.
 - **Frontend tests:** `npm run test` (Vitest). **Backend tests:** `cd backend && uv run pytest`.
 - The Hub launcher in this plan is a **functional skeleton**, not the final polished combined auth+launcher screen — that polish is Plan #2. Here it must: read IBKR auth, gray/disable icons when unauthenticated, colorize/enable + navigate when authenticated, and reuse Parallax's existing `ConnectionPage` for the actual login flow.
