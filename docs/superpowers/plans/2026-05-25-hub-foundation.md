@@ -2,9 +2,9 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** Stand up the IBKR Hub as one Tauri binary / one React app: a top-level router with a launcher screen whose app icons are grayed until IBKR is authenticated, the existing Parallax app mounted under `/parallax`, a MoonMarket stub under `/moonmarket`, and a consolidated FastAPI sidecar that already answers a `/moonmarket/*` route prefix.
+**Goal:** Stand up the Orbit as one Tauri binary / one React app: a top-level router with a launcher screen whose app icons are grayed until IBKR is authenticated, the existing Parallax app mounted under `/parallax`, a MoonMarket stub under `/moonmarket`, and a consolidated FastAPI sidecar that already answers a `/moonmarket/*` route prefix.
 
-**Architecture:** Promote the existing **Parallax repo** into the `ibkr-hub` monorepo (it is already on the target stack and already owns the IBKR gateway/auth primitives). Keep Parallax's `src/` as the app skeleton; layer a Hub routing shell (`src/hub/`) on top using React Router. Providers (`QueryClientProvider`, `GatewayProvider`, `TooltipProvider`, `Toaster`) hoist to a Hub root so the launcher can read IBKR auth state. The current Parallax `AppShell` becomes the `/parallax/*` module; MoonMarket is a stub module now and gets ported in later plans. The backend gains a `/moonmarket`-prefixed router to prove the single-sidecar pattern.
+**Architecture:** Promote the existing **Parallax repo** into the `orbit` monorepo (it is already on the target stack and already owns the IBKR gateway/auth primitives). Keep Parallax's `src/` as the app skeleton; layer a Hub routing shell (`src/hub/`) on top using React Router. Providers (`QueryClientProvider`, `GatewayProvider`, `TooltipProvider`, `Toaster`) hoist to a Hub root so the launcher can read IBKR auth state. The current Parallax `AppShell` becomes the `/parallax/*` module; MoonMarket is a stub module now and gets ported in later plans. The backend gains a `/moonmarket`-prefixed router to prove the single-sidecar pattern.
 
 **Tech Stack:** Vite + React 19 + TypeScript, Zustand (Parallax internal nav), **react-router-dom v7 (new)**, TanStack Query v5, Tauri v2, FastAPI + uv (Python 3.12), Vitest + Testing Library (frontend), pytest (backend).
 
@@ -39,7 +39,7 @@
 - `src/App.tsx` — strip providers (they move to `HubProviders`); export the shell body as the Parallax module.
 - `src/main.tsx` — render `HubProviders` + `RouterProvider`.
 - `backend/main.py:364-368` — include the moonmarket router.
-- `src-tauri/tauri.conf.json` — product name/title → "IBKR Hub".
+- `src-tauri/tauri.conf.json` — product name/title → "Orbit".
 - `package.json` — add `react-router-dom`.
 
 ---
@@ -67,15 +67,15 @@ npm install react-router-dom@^7
 ```
 Expected: `package.json` `dependencies` gains `"react-router-dom": "^7.x"`, install completes with no peer-dep errors against React 19.
 
-- [ ] **Step 3: Rename the Tauri product to "IBKR Hub"**
+- [ ] **Step 3: Rename the Tauri product to "Orbit"**
 
 In `src-tauri/tauri.conf.json`, change:
 ```json
-  "productName": "IBKR Hub",
+  "productName": "Orbit",
 ```
 and inside `app.windows[0]`:
 ```json
-        "title": "IBKR Hub",
+        "title": "Orbit",
 ```
 Leave `identifier` (`com.parallax.trading`) and `externalBin` (`binaries/parallax-backend`) unchanged in this plan — renaming the bundle identifier and sidecar binary is a release-packaging concern handled later, and changing them now would break the existing sidecar wiring.
 
@@ -92,14 +92,14 @@ Expected: typecheck passes; existing Vitest suite passes (no behavior changed ye
 
 ```bash
 git add package.json package-lock.json src-tauri/tauri.conf.json
-git commit -m "chore: add react-router-dom, rename product to IBKR Hub"
+git commit -m "chore: add react-router-dom, rename product to Orbit"
 ```
 
 - [ ] **Step 6 (MANUAL — human, not agent): Rename the GitHub repo**
 
-On GitHub, rename `BenArojas/Parallax` → `BenArojas/ibkr-hub` (Settings → Repository name). GitHub auto-redirects the old URL, so existing remotes keep working. Optionally update the local remote:
+On GitHub, rename `BenArojas/Parallax` → `BenArojas/orbit` (Settings → Repository name). GitHub auto-redirects the old URL, so existing remotes keep working. Optionally update the local remote:
 ```bash
-git remote set-url origin https://github.com/BenArojas/ibkr-hub.git
+git remote set-url origin https://github.com/BenArojas/orbit.git
 ```
 This step is informational; it does not block the rest of the plan.
 
@@ -583,7 +583,7 @@ Expected: FAIL — `hubRoutes` is not exported from `@/hub/HubShell`.
 Create `src/hub/HubShell.tsx`:
 ```tsx
 /**
- * HubShell — top-level route table for the IBKR Hub.
+ * HubShell — top-level route table for the Orbit.
  *   /              → HubLauncher (combined auth + launcher)
  *   /parallax/*    → existing Parallax app
  *   /moonmarket/*  → MoonMarket (stub for now)
@@ -777,7 +777,7 @@ cd backend && uv run uvicorn main:app --reload --port 8000   # terminal 1
 npm run dev                                                   # terminal 2
 ```
 Verify in the browser:
-1. `/` shows the IBKR Hub launcher with three gray icons + the Parallax connection UI.
+1. `/` shows the Orbit launcher with three gray icons + the Parallax connection UI.
 2. `curl -s http://localhost:8000/moonmarket/health` returns `{"module":"moonmarket","status":"ok"}`.
 3. After IBKR auth, Parallax + MoonMarket icons colorize; Inflect stays "Coming soon".
 4. Parallax icon → full existing Parallax app; MoonMarket icon → stub; Back to Hub works.

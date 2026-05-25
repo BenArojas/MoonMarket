@@ -1,4 +1,6 @@
-# IBKR Hub v1 — Design
+# Orbit v1 — Design
+
+> Product name: **Orbit** (the parent launcher). Not affiliated with IBKR — "IBKR Hub" was an earlier working title.
 
 > Date: 2026-05-25
 > Status: Approved design — ready for implementation plan.
@@ -8,7 +10,7 @@
 
 ## Purpose
 
-Unify **Parallax** (technical analysis) and **MoonMarket** (portfolio + trading) under a single Tauri desktop binary called the **IBKR Hub**, with **Inflect** (trading journal) as a future module. The Hub authenticates with IBKR once and exposes the apps from a single launcher. This document defines the v1 scope and the key design decisions; it does not re-derive the full roadmap in `PLAN.md`.
+Unify **Parallax** (technical analysis) and **MoonMarket** (portfolio + trading) under a single Tauri desktop binary called **Orbit**, with **Inflect** (trading journal) as a future module. Orbit authenticates with IBKR once and exposes the apps from a single launcher. This document defines the v1 scope and the key design decisions; it does not re-derive the full roadmap in `PLAN.md`.
 
 ---
 
